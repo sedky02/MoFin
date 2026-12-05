@@ -225,8 +225,15 @@ async function runRefresh(token: string, gen: number): Promise<RefreshOutcome> {
 }
 
 /**
+ * The splash waits at most this long for the network. A cold serverless backend can take longer
+ * than that, and the two launch requests (refresh, then /users/me) could hold it for two timeouts.
+ */
+export const RESTORE_WAIT_MS = 2000;
+
+/**
  * Runs once at launch behind the splash: refreshes the stored token once and loads /users/me; null
- * when signed out or the backend couldn't be reached (then the session is kept).
+ * when signed out, when the backend couldn't be reached (then the session is kept), or when it took
+ * longer than RESTORE_WAIT_MS. Then the app opens signed in, and the restore finishes behind it.
  */
 export function restoreSession(): Promise<{ user: User | null }> {
   if (!restoring) {
@@ -250,26 +257,48 @@ async function runRestore(): Promise<{ user: User | null }> {
   }
 
   refreshToken = stored;
+  const restored = restoreOverNetwork(generation);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tookTooLong = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), RESTORE_WAIT_MS);
+  });
+  const result = await Promise.race([restored, tookTooLong]);
+  clearTimeout(timer);
+  if (result) return result;
+
+  // Requests made meanwhile join the refresh still in flight (see request() in client.ts), and a
+  // refused token ends the session, which sends the app to sign-in.
+  if (state.status === 'restoring') setState({ status: 'signedIn' });
+  return { user: null };
+}
+
+async function restoreOverNetwork(gen: number): Promise<{ user: User | null }> {
+  // May finish after the app opened: never touch a session started or ended since.
+  const current = () => gen === generation;
+  const markSignedIn = () => {
+    if (current() && state.status !== 'signedIn') setState({ status: 'signedIn' });
+  };
+
   const outcome = await refreshSession();
   if (outcome.kind === 'rejected') {
-    if (state.status !== 'signedOut') setState({ status: 'signedOut', endReason: 'expired' });
+    if (current() && state.status !== 'signedOut') setState({ status: 'signedOut', endReason: 'expired' });
     return { user: null };
   }
   if (outcome.kind === 'unavailable') {
-    setState({ status: 'signedIn' });
+    markSignedIn();
     return { user: null };
   }
 
   try {
     const user = await send<User>('GET', '/users/me', { accessToken: outcome.accessToken });
-    setState({ status: 'signedIn' });
-    return { user };
+    markSignedIn();
+    return { user: current() ? user : null };
   } catch (err) {
     if (err instanceof ApiClientError && err.status === 401) {
-      await endSession('expired');
+      if (current()) await endSession('expired');
       return { user: null };
     }
-    setState({ status: 'signedIn' });
+    markSignedIn();
     return { user: null };
   }
 }

@@ -9,6 +9,7 @@ import {
   onSessionEnd,
   resetSessionForTests,
   restoreSession,
+  RESTORE_WAIT_MS,
   signOut,
   startSession,
 } from '@/api/session';
@@ -369,6 +370,57 @@ describe('restoreSession', () => {
     );
     await expect(restoreSession()).resolves.toEqual({ user: null });
     expect(getSessionState().status).toBe('signedIn');
+  });
+});
+
+describe('restoreSession on a slow backend', () => {
+  const user = { id: 'u1', email: 'a@b.c', displayName: 'Alex', createdAt: '', updatedAt: '' };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  async function launchWhileRefreshHangs() {
+    secure.__store.set(KEY, 'stored-refresh');
+    const refresh = deferred<Response>();
+    mockFetch((call) => {
+      if (call.url.endsWith('/auth/refresh')) return refresh.promise;
+      return call.auth === 'Bearer new-access' ? json(200, user) : json(401, {});
+    });
+    const restored = restoreSession();
+    await jest.advanceTimersByTimeAsync(RESTORE_WAIT_MS);
+    return { refresh, restored };
+  }
+
+  it('opens signed in once the wait is over, and later requests join the refresh in flight', async () => {
+    const { refresh, restored } = await launchWhileRefreshHangs();
+    await expect(restored).resolves.toEqual({ user: null });
+    expect(getSessionState().status).toBe('signedIn');
+
+    const me = api.get('/users/me');
+    refresh.resolve(json(201, { accessToken: 'new-access', refreshToken: 'refresh-2' }));
+    await jest.advanceTimersByTimeAsync(10);
+    await expect(me).resolves.toEqual(user);
+    expect(refreshCalls()).toHaveLength(1);
+  });
+
+  it('signs out when the late refresh is refused', async () => {
+    const { refresh } = await launchWhileRefreshHangs();
+    refresh.resolve(json(401, { message: 'Refresh token expired' }));
+    await jest.advanceTimersByTimeAsync(10);
+    expect(getSessionState()).toEqual({ status: 'signedOut', endReason: 'expired' });
+    expect(secure.__store.has(KEY)).toBe(false);
+  });
+
+  it('does not sign back in when the user signed out before the restore finished', async () => {
+    const { refresh } = await launchWhileRefreshHangs();
+    mockFetch(() => json(204));
+    const signingOut = signOut();
+    await jest.advanceTimersByTimeAsync(10);
+    await signingOut;
+    refresh.resolve(json(201, { accessToken: 'new-access', refreshToken: 'refresh-2' }));
+    await jest.advanceTimersByTimeAsync(10);
+    expect(getSessionState().status).toBe('signedOut');
+    expect(getAccessToken()).toBeUndefined();
   });
 });
 
