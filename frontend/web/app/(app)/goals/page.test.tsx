@@ -44,6 +44,7 @@ vi.mock("@/hooks/useGoals", () => ({
   }),
   useArchiveGoal: () => ({ mutateAsync: vi.fn() }),
   useRestoreGoal: () => ({ isPending: false, mutate: restore }),
+  useMarkGoalAchieved: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({

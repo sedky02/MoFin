@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   Goal,
@@ -432,6 +437,43 @@ export class GoalsService {
         data: { archivedAt: null },
       });
     });
+  }
+
+  /**
+   * Marks the open period achieved by hand, whatever its progress. Sticky like an observed ACHIEVED:
+   * only raising the target undoes it, and a recurring goal's next period starts fresh.
+   */
+  async markAchieved(userId: string, goalId: string) {
+    const goal = await this.assertAccess(userId, goalId, 'goals');
+    if (goal.archivedAt)
+      throw new BadRequestException(
+        'Restore this goal before marking it achieved',
+      );
+    const now = new Date();
+
+    const current = await this.prisma.goalInstance.findFirst({
+      where: {
+        ...openInstancesOf(goal.id, this.prisma.goalInstance.fields.periodEnd),
+        periodStart: { lte: now },
+      },
+      orderBy: { periodStart: 'desc' },
+    });
+    if (!current)
+      throw new BadRequestException('This goal has no open period to achieve');
+
+    if (current.status !== GoalStatus.ACHIEVED) {
+      const progressAmount = await this.computeProgressAmount(
+        goal,
+        current.periodStart,
+        current.periodEnd,
+        now,
+      );
+      await this.prisma.goalInstance.update({
+        where: { id: current.id },
+        data: { status: GoalStatus.ACHIEVED, progressAmount, computedAt: now },
+      });
+    }
+    return this.findOne(userId, goalId);
   }
 
   private async withLiveProgress(goal: Goal & { instances: GoalInstance[] }) {

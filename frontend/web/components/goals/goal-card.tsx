@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Ban, Check, History, MoreVertical, Pencil, RotateCcw, Wallet } from "lucide-react";
+import { Ban, Check, CircleCheck, History, MoreVertical, Pencil, RotateCcw, Wallet } from "lucide-react";
 import type { Account, Goal } from "@/lib/types";
 import { MoneyAmount } from "@/components/common/money-amount";
 import { GoalProgressBar } from "@/components/goals/goal-progress-bar";
@@ -52,6 +52,7 @@ function GoalMenu({
   readOnly,
   onEdit,
   onStop,
+  onAchieve,
   onRestore,
   onViewHistory,
 }: {
@@ -59,6 +60,7 @@ function GoalMenu({
   readOnly: boolean;
   onEdit?: (goal: Goal) => void;
   onStop?: (goal: Goal) => void;
+  onAchieve?: (goal: Goal) => void;
   onRestore?: (goal: Goal) => void;
   onViewHistory: (goal: Goal) => void;
 }) {
@@ -85,6 +87,12 @@ function GoalMenu({
               <Pencil className="size-4" />
               Edit
             </DropdownMenuItem>
+            {onAchieve && goal.currentInstance && goal.currentInstance.status !== "ACHIEVED" && (
+              <DropdownMenuItem onClick={() => onAchieve(goal)}>
+                <CircleCheck className="size-4" />
+                Mark as achieved
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem variant="destructive" onClick={() => onStop?.(goal)}>
               <Ban className="size-4" />
               Cancel goal
@@ -112,6 +120,7 @@ export function GoalCard({
   showAccount = false,
   onEdit,
   onStop,
+  onAchieve,
   onRestore,
   onViewHistory,
   readOnly = false,
@@ -123,6 +132,7 @@ export function GoalCard({
   showAccount?: boolean;
   onEdit?: (goal: Goal) => void;
   onStop?: (goal: Goal) => void;
+  onAchieve?: (goal: Goal) => void;
   onRestore?: (goal: Goal) => void;
   onViewHistory: (goal: Goal) => void;
   /** Cancelled goals are read-only: no Edit/Cancel actions, just history and Restore. */
@@ -185,6 +195,7 @@ export function GoalCard({
       readOnly={readOnly}
       onEdit={onEdit}
       onStop={onStop}
+      onAchieve={onAchieve}
       onRestore={onRestore}
       onViewHistory={onViewHistory}
     />

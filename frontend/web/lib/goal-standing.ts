@@ -48,8 +48,9 @@ function elapsedShare(goal: Goal, now: Date): number | null {
 export function goalTone(goal: Goal, now: Date = new Date()): GoalTone {
   const instance = goal.currentInstance;
   if (!instance) return goal.archivedAt ? "cancelled" : "on-track";
-  if (instance.status === "FAILED" || isOverLimit(goal)) return "failed";
+  // Before the over-limit check: a goal marked achieved by hand stays achieved even past its cap.
   if (instance.status === "ACHIEVED") return "achieved";
+  if (instance.status === "FAILED" || isOverLimit(goal)) return "failed";
   if (goal.archivedAt) return "cancelled";
 
   const elapsed = elapsedShare(goal, now);

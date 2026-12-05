@@ -3,7 +3,7 @@
 import { GoalCardsSkeleton } from "@/components/common/page-skeletons";
 import * as React from "react";
 import { Ban, ArrowLeft, Plus, Target } from "lucide-react";
-import { useGoals, useArchiveGoal, useRestoreGoal } from "@/hooks/useGoals";
+import { useGoals, useArchiveGoal, useMarkGoalAchieved, useRestoreGoal } from "@/hooks/useGoals";
 import { useAccounts } from "@/hooks/useAccounts";
 import { canPost } from "@/lib/account-sharing";
 import { GoalCard } from "@/components/goals/goal-card";
@@ -17,6 +17,9 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { groupGoalsByStanding, STANDING_LABEL } from "@/lib/goal-standing";
 import type { Goal } from "@/lib/types";
 
+const ACHIEVE_DESCRIPTION =
+  "Counts the current period as achieved, whatever its progress. A recurring goal starts its next period as usual. Raising the target later undoes it.";
+
 export default function GoalsPage() {
   const [view, setView] = React.useState<"active" | "cancelled">("active");
 
@@ -25,11 +28,13 @@ export default function GoalsPage() {
   const { data: accounts } = useAccounts("all");
   const stopMut = useArchiveGoal();
   const restoreMut = useRestoreGoal();
+  const achieveMut = useMarkGoalAchieved();
   const cancelledCount = cancelled.data?.length ?? 0;
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Goal | undefined>();
   const [toStop, setToStop] = React.useState<Goal | undefined>();
+  const [toAchieve, setToAchieve] = React.useState<Goal | undefined>();
   const [historyGoal, setHistoryGoal] = React.useState<Goal | undefined>();
 
   const [optimisticActive, removeOptimistic] = React.useOptimistic(
@@ -121,6 +126,8 @@ export default function GoalsPage() {
                       showAccount={showAccount}
                       onEdit={canPost(accountsById.get(goal.accountId)) ? openEdit : undefined}
                       onStop={canPost(accountsById.get(goal.accountId)) ? setToStop : undefined}
+                      onAchieve={canPost(accountsById.get(goal.accountId)) ? setToAchieve : undefined}
+                      busy={achieveMut.isPending && achieveMut.variables === goal.id}
                       onViewHistory={setHistoryGoal}
                     />
                   ))}
@@ -163,6 +170,20 @@ export default function GoalsPage() {
         confirmLabel="Cancel goal"
         cancelLabel="Keep goal"
         onConfirm={confirmStop}
+      />
+
+      <ConfirmDialog
+        open={!!toAchieve}
+        onOpenChange={(o) => !o && setToAchieve(undefined)}
+        title={`Mark "${toAchieve?.name}" as achieved?`}
+        description={ACHIEVE_DESCRIPTION}
+        confirmLabel="Mark as achieved"
+        cancelLabel="Not yet"
+        destructive={false}
+        onConfirm={() => {
+          if (toAchieve) achieveMut.mutate(toAchieve.id);
+          setToAchieve(undefined);
+        }}
       />
     </>
   );

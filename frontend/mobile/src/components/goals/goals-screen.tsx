@@ -14,8 +14,8 @@ import { groupGoalsByStanding, STANDING_LABEL } from '@/core/goal-standing';
 import type { Account, Goal } from '@/core/types';
 import { useAccounts } from '@/hooks/useAccounts';
 import { canPost } from '@/core/account-sharing';
-import { useArchiveGoal, useGoals, useRestoreGoal } from '@/hooks/useGoals';
-import { Ban, ArrowLeft, History, Pencil, Plus, RotateCcw, Target } from '@/lib/icons';
+import { useArchiveGoal, useGoals, useMarkGoalAchieved, useRestoreGoal } from '@/hooks/useGoals';
+import { Ban, ArrowLeft, CircleCheck, History, Pencil, Plus, RotateCcw, Target } from '@/lib/icons';
 
 import { GoalDialog } from './goal-dialog';
 import { GoalHistoryDialog } from './goal-history-dialog';
@@ -39,6 +39,7 @@ function ActionsDialog({
   onHistory,
   onEdit,
   onStop,
+  onAchieve,
   onRestore,
   canChange,
 }: {
@@ -47,6 +48,7 @@ function ActionsDialog({
   onHistory: (g: Goal) => void;
   onEdit: (g: Goal) => void;
   onStop: (g: Goal) => void;
+  onAchieve: (g: Goal) => void;
   onRestore: (g: Goal) => void;
   /** False on a view-only account. */
   canChange: boolean;
@@ -61,6 +63,9 @@ function ActionsDialog({
             ? [{ label: 'Restore', icon: RotateCcw, run: () => onRestore(goal), destructive: false }]
             : [
                 { label: 'Edit', icon: Pencil, run: () => onEdit(goal), destructive: false },
+                ...(goal.currentInstance && goal.currentInstance.status !== 'ACHIEVED'
+                  ? [{ label: 'Mark as achieved', icon: CircleCheck, run: () => onAchieve(goal), destructive: false }]
+                  : []),
                 { label: 'Cancel goal', icon: Ban, run: () => onStop(goal), destructive: true },
               ]),
       ]
@@ -99,11 +104,13 @@ export function GoalsScreen() {
   const { data: accounts } = useAccounts('all');
   const stopMut = useArchiveGoal();
   const restoreMut = useRestoreGoal();
+  const achieveMut = useMarkGoalAchieved();
   const cancelledCount = cancelled.data?.length ?? 0;
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Goal | undefined>();
   const [toStop, setToStop] = React.useState<Goal | undefined>();
+  const [toAchieve, setToAchieve] = React.useState<Goal | undefined>();
   const [historyGoal, setHistoryGoal] = React.useState<Goal | undefined>();
   const [actionsGoal, setActionsGoal] = React.useState<Goal | undefined>();
 
@@ -124,6 +131,7 @@ export function GoalsScreen() {
   }
 
   const restoringId = (restoreMut.isPending && restoreMut.variables) || undefined;
+  const achievingId = (achieveMut.isPending && achieveMut.variables) || undefined;
   const list = view === 'active' ? active : cancelled;
   // "Cancelled" only once there is something to show (kept while loading or on error).
   const showCancelled = !(cancelled.isSuccess && cancelledCount === 0);
@@ -144,7 +152,7 @@ export function GoalsScreen() {
       account={accountsById.get(goal.accountId)}
       showAccount={accountsById.size > 1}
       onOpenActions={setActionsGoal}
-      busy={restoringId === goal.id}
+      busy={restoringId === goal.id || achievingId === goal.id}
     />
   );
 
@@ -221,6 +229,7 @@ export function GoalsScreen() {
         onHistory={setHistoryGoal}
         onEdit={openEdit}
         onStop={setToStop}
+        onAchieve={setToAchieve}
         onRestore={(g) => restoreMut.mutate(g.id)}
         canChange={!actionsGoal || canPost(accountsById.get(actionsGoal.accountId))}
       />
@@ -239,6 +248,20 @@ export function GoalsScreen() {
         confirmLabel="Cancel goal"
         cancelLabel="Keep goal"
         onConfirm={confirmStop}
+      />
+
+      <ConfirmDialog
+        open={!!toAchieve}
+        onOpenChange={(o) => !o && setToAchieve(undefined)}
+        title={`Mark "${toAchieve?.name}" as achieved?`}
+        description="Counts the current period as achieved, whatever its progress. A recurring goal starts its next period as usual. Raising the target later undoes it."
+        confirmLabel="Mark as achieved"
+        cancelLabel="Not yet"
+        destructive={false}
+        onConfirm={() => {
+          if (toAchieve) achieveMut.mutate(toAchieve.id);
+          setToAchieve(undefined);
+        }}
       />
     </ScrollView>
   );

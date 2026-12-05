@@ -740,6 +740,130 @@ describe('GoalsService', () => {
     });
   });
 
+  describe('markAchieved', () => {
+    function setup({
+      goal = {},
+      current = {},
+    }: {
+      goal?: Record<string, unknown>;
+      current?: Record<string, unknown> | null;
+    } = {}) {
+      const instance =
+        current === null
+          ? null
+          : {
+              id: 'gi1',
+              periodStart: new Date('2026-12-01T00:00:00Z'),
+              periodEnd: new Date('2099-12-31T23:59:59.999Z'),
+              status: GoalStatus.IN_PROGRESS,
+              targetAmount: new Prisma.Decimal(1000),
+              ...current,
+            };
+      const prisma = {
+        goal: {
+          findFirst: jest.fn(async () => ({
+            id: 'g1',
+            userId: 'u1',
+            accountId: 'a1',
+            type: GoalType.INCOME,
+            archivedAt: null,
+            ...goal,
+          })),
+        },
+        goalInstance: {
+          findFirst: jest.fn(async () => instance),
+          update: jest.fn(async () => instance),
+          fields: { periodEnd: {} },
+        },
+        transactionItem: {
+          aggregate: jest.fn(async () => ({
+            _sum: { amount: new Prisma.Decimal(250) },
+          })),
+        },
+      };
+      const service = new GoalsService(
+        prisma as never,
+        fakeAccess() as never,
+        { assertAssignable: async () => null } as never,
+      );
+      const findOne = jest
+        .spyOn(service, 'findOne')
+        .mockResolvedValue({ id: 'g1' } as never);
+      return { prisma, service, findOne };
+    }
+
+    it('stores ACHIEVED on the open period even below the target', async () => {
+      const { prisma, service, findOne } = setup();
+
+      await service.markAchieved('u1', 'g1');
+
+      expect(prisma.goalInstance.update).toHaveBeenCalledWith({
+        where: { id: 'gi1' },
+        data: expect.objectContaining({
+          status: GoalStatus.ACHIEVED,
+          progressAmount: new Prisma.Decimal(250),
+        }),
+      });
+      expect(findOne).toHaveBeenCalledWith('u1', 'g1');
+    });
+
+    it('achieves an expense cap that is over its limit', async () => {
+      const { prisma, service } = setup({ goal: { type: GoalType.EXPENSE } });
+
+      await service.markAchieved('u1', 'g1');
+
+      expect(prisma.goalInstance.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: GoalStatus.ACHIEVED }),
+        }),
+      );
+    });
+
+    it('only looks at a period that has started', async () => {
+      const { prisma, service } = setup();
+
+      await service.markAchieved('u1', 'g1');
+
+      expect(prisma.goalInstance.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            goalId: 'g1',
+            periodStart: { lte: expect.any(Date) },
+          }),
+          orderBy: { periodStart: 'desc' },
+        }),
+      );
+    });
+
+    it('leaves an already achieved period untouched', async () => {
+      const { prisma, service } = setup({
+        current: { status: GoalStatus.ACHIEVED },
+      });
+
+      await service.markAchieved('u1', 'g1');
+
+      expect(prisma.goalInstance.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a cancelled goal', async () => {
+      const { prisma, service } = setup({ goal: { archivedAt: new Date() } });
+
+      await expect(service.markAchieved('u1', 'g1')).rejects.toThrow(
+        'Restore this goal',
+      );
+      expect(prisma.goalInstance.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a goal with no open period', async () => {
+      const { prisma, service } = setup({ current: null });
+
+      await expect(service.markAchieved('u1', 'g1')).rejects.toThrow(
+        'no open period',
+      );
+      expect(prisma.goalInstance.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('history', () => {
     it('returns the paginated shape and checks ownership first', async () => {
       const page = { data: [{ id: 'gi1' }], total: 15, limit: 1, offset: 0 };

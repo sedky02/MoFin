@@ -64,6 +64,10 @@ describe("goalStanding", () => {
     expect(goalStanding(goal("INCOME", "3240", "3000", "ACHIEVED"), NOW)).toBe("achieved");
   });
 
+  it("keeps a cap marked achieved by hand under Achieved, even over its limit", () => {
+    expect(goalTone(goal("EXPENSE", "450", "400", "ACHIEVED"), NOW)).toBe("achieved");
+  });
+
   it("is on track when the goal has no open period", () => {
     expect(goalTone(goal("BALANCE", "0", "100", "IN_PROGRESS", { currentInstance: null }), NOW)).toBe("on-track");
   });

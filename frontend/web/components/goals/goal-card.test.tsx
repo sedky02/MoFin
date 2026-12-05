@@ -176,4 +176,20 @@ describe("GoalCard", () => {
     expect(screen.getByRole("menuitem", { name: "Edit" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Cancel goal" })).toBeTruthy();
   });
+
+  it("offers Mark as achieved on a goal not yet achieved", async () => {
+    vi.useRealTimers();
+    const onAchieve = vi.fn();
+    show(goal(), { onEdit: () => {}, onStop: () => {}, onAchieve });
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Restaurants cap" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Mark as achieved" }));
+    expect(onAchieve).toHaveBeenCalled();
+  });
+
+  it("hides Mark as achieved once the goal is achieved", async () => {
+    vi.useRealTimers();
+    show(goal({}, { status: "ACHIEVED" }), { onEdit: () => {}, onStop: () => {}, onAchieve: () => {} });
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Restaurants cap" }));
+    expect(screen.queryByRole("menuitem", { name: "Mark as achieved" })).toBeNull();
+  });
 });

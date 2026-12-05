@@ -107,6 +107,16 @@ export function useArchiveGoal() {
   });
 }
 
+export function useMarkGoalAchieved() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.patch<Goal>(`/goals/${id}/achieve`),
+    onError: (err) => handleApiError(err, { fallback: "Could not mark the goal as achieved." }),
+    onSuccess: () => toast.success("Goal marked as achieved."),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: goalKeys.all }),
+  });
+}
+
 export function useRestoreGoal() {
   const queryClient = useQueryClient();
   return useMutation({

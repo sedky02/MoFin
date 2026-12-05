@@ -79,6 +79,14 @@ export class GoalsController {
     return this.goalsService.update(user.id, id, dto);
   }
 
+  @Patch(':id/achieve')
+  markAchieved(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.goalsService.markAchieved(user.id, id);
+  }
+
   @Patch(':id/restore')
   restore(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.goalsService.restore(user.id, id);
