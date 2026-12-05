@@ -16,14 +16,16 @@
  * --force         releases even when nothing changed since the last release
  * --legacy        also builds the armeabi-v7a APK and offers it as the "older phone" download
  * --skip-publish  builds only; prints the publish command to run later
+ * --build-id <id> publishes a finished EAS build instead of building again (e.g. after a failed publish)
  *
  * It publishes through the backend (POST /app/releases), authenticated with APP_RELEASE_TOKEN, the
  * same value as the backend's env var. RELEASE_API_URL picks another backend (default: production).
  * The token is read from the shell or mobile/.env and never written anywhere.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { bumpFor, nextVersion, parseCommit, releaseNotes } from './release-version.mjs';
@@ -53,6 +55,7 @@ const { values } = parseArgs({
     'dry-run': { type: 'boolean', default: false },
     legacy: { type: 'boolean', default: false },
     'skip-publish': { type: 'boolean', default: false },
+    'build-id': { type: 'string' },
   },
 });
 
@@ -122,6 +125,45 @@ if (version !== current) {
   step(`Wrote version ${version} to app.config.ts`);
 }
 
+/**
+ * eas-cli can print notices (an available update, a warning) on stdout around its --json output,
+ * so the JSON is cut out of the text rather than parsed whole.
+ */
+function parseEasJson(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    const start = stdout.search(/^[[{]/m);
+    const end = Math.max(stdout.lastIndexOf(']'), stdout.lastIndexOf('}'));
+    if (start === -1 || end < start) throw new Error('no JSON in the output');
+    return JSON.parse(stdout.slice(start, end + 1));
+  }
+}
+
+function readEasResult(stdout, what) {
+  try {
+    const parsed = parseEasJson(stdout);
+    return Array.isArray(parsed) ? parsed[0] : parsed;
+  } catch {
+    const saved = join(mkdtempSync(join(tmpdir(), 'mofin-release-')), 'eas-output.txt');
+    writeFileSync(saved, stdout);
+    fail(
+      `Couldn't read the ${what} from EAS. Its output is in ${saved}.\n` +
+        '  If the build finished, publish it without rebuilding: npm run release:android -- --build-id <id> (same --note flags).',
+    );
+  }
+}
+
+/** What the publish step needs from a finished build. */
+function toReleaseBuild(result, what) {
+  const url = result?.artifacts?.applicationArchiveUrl ?? result?.artifacts?.buildUrl;
+  const buildNumber = Number(result?.appBuildVersion);
+  if (result?.status && result.status !== 'FINISHED') fail(`The ${what} isn't finished (status ${result.status}).`);
+  if (!url || !Number.isInteger(buildNumber)) fail(`The ${what} finished without an APK link or build number.`);
+  console.log(`  ${result.appVersion} (build ${buildNumber})\n  ${url}`);
+  return { url, buildNumber, version: result.appVersion };
+}
+
 /** Runs one EAS build, waits for it, and returns what the publish step needs. */
 function build(profile) {
   step(`Building ${profile} on EAS (this takes a while)…`);
@@ -131,21 +173,23 @@ function build(profile) {
     { cwd: mobileDir, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 },
   );
   if (run.status !== 0) fail(`The ${profile} build failed (see the EAS output above).`);
-  let result;
-  try {
-    [result] = JSON.parse(run.stdout);
-  } catch {
-    fail(`Couldn't read the ${profile} build result from EAS.`);
-  }
-  const url = result?.artifacts?.applicationArchiveUrl ?? result?.artifacts?.buildUrl;
-  const buildNumber = Number(result?.appBuildVersion);
-  if (!url || !Number.isInteger(buildNumber)) fail(`The ${profile} build finished without an APK link or build number.`);
-  console.log(`  ${result.appVersion} (build ${buildNumber})\n  ${url}`);
-  return { url, buildNumber, version: result.appVersion };
+  return toReleaseBuild(readEasResult(run.stdout, `${profile} build result`), `${profile} build`);
 }
 
-const main = build('production-arm64');
-const legacy = values.legacy ? build('production-legacy') : null;
+function existingBuild(id) {
+  step(`Using the finished EAS build ${id}…`);
+  const run = spawnSync('npx', ['eas-cli', 'build:view', id, '--json'], {
+    cwd: mobileDir,
+    encoding: 'utf8',
+    stdio: ['inherit', 'pipe', 'inherit'],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (run.status !== 0) fail(`Couldn't find the EAS build ${id} (see the output above).`);
+  return toReleaseBuild(readEasResult(run.stdout, `build ${id}`), `build ${id}`);
+}
+
+const main = values['build-id'] ? existingBuild(values['build-id']) : build('production-arm64');
+const legacy = values.legacy && !values['build-id'] ? build('production-legacy') : null;
 
 const release = {
   platform: 'ANDROID',
